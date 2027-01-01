@@ -11,6 +11,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 static class Win {
+  [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int k);
   [StructLayout(LayoutKind.Sequential)] struct Throttle { public uint Version, Control, State; }
   [DllImport("kernel32.dll")] static extern bool SetProcessInformation(IntPtr p, int c, ref Throttle t, int n);
   // frames are tiny but must be on time: ask Windows 11 not to slow this process down as background work
@@ -55,7 +56,7 @@ unsafe class Scene {
   int[] cloud, gcol; const int BS = 16; int bw, bh; bool[] live; double cloudAt = -9; double nextMeteor = -1; float mx = -999, my = -999, force; bool stirred;
   // mouse over the desktop: nearby stars move aside
   public void Mouse(bool on, float x, float y, float dt) { if (on) { if (force < .02f) { mx = x; my = y; } float a = Math.Min(1, dt * 14); mx += (x - mx) * a; my += (y - my) * a; } force += ((on ? 1 : 0) - force) * Math.Min(1, dt * 5); }
-  public bool Busy { get { return stirred || earMoved || flares.Count > 0 || t0 - sweepAt < SweepLife || t0 - blastAt < BlastLife || meteors.Count > 0 || sparks.Count > 0; } }
+  public bool Busy { get { return Rush > 1 || stirred || earMoved || flares.Count > 0 || t0 - sweepAt < SweepLife || t0 - blastAt < BlastLife || meteors.Count > 0 || sparks.Count > 0; } }
   public void Launch(float delay, float power) {
     double a = (17 + luck.NextDouble() * 17) * Math.PI / 180; meteors.Add(new Meteor { T = Hues[luck.Next(5)], X = W * (.74f + (float)luck.NextDouble() * .3f), Y = H * (-.04f + (float)luck.NextDouble() * .3f), Dx = -(float)Math.Cos(a), Dy = (float)Math.Sin(a),
       Speed = W * (.27f + (float)luck.NextDouble() * .17f), Dist = W * (.38f + (float)luck.NextDouble() * .2f), Len = W * (.12f + (float)luck.NextDouble() * .08f), Delay = delay, Power = power });
@@ -214,14 +215,15 @@ unsafe class Scene {
   // ---- a tiny universe: only the laws are set, never the events ----
   // gas: self-gravity + turbulence + stellar wind; where it gets too dense, it collapses into a star;
   // a heavy star lives briefly and explodes, and its gas returns to the sky. Total mass is conserved.
-  const float MC = 12, MG = 120; int mw, mh; float[][] F; float[] r1, g1, g2, Vx, Vy; const int Modes = 16; int[] mkx = new int[Modes], mky = new int[Modes]; float[] mam = new float[Modes]; double[] mph = new double[Modes], mom = new double[Modes]; double ut, Mgas; public static int Warm = 300; bool quiet; public int births, blasts, fades;
+  const float MC = 12, MG = 120; int mw, mh; float[][] F; float[] r1, g1, g2, g3, Vx, Vy; const int Modes = 16; int[] mkx = new int[Modes], mky = new int[Modes]; float[] mam = new float[Modes]; double[] mph = new double[Modes], mom = new double[Modes]; double ut, Mgas; public static int Warm = 300; bool quiet; public int births, blasts, fades;
   const float Grav = 9, Press = 1.3f, Dense = .95f;
   byte[] hid; public int seenBlasts;
   void Hide() { hid = new byte[mw * mh]; float u = W / 1366f; for (int y = 0; y < mh; y++) for (int x = 0; x < mw; x++) { int c = 0, t = 0, off = 0; for (int b = -1; b <= 1; b++) for (int a = -1; a <= 1; a++) { int X = (int)(((x + a * .8f) * MC - MG) * u), Y = (int)(((y + b * .8f) * MC - MG) * u); t++; if (X < 0 || Y < 0 || X >= W || Y >= H) { off++; continue; } if (cat != null && (uint)cat[Y * W + X] >> 24 > 200) c++; } hid[y * mw + x] = (byte)(off > 0 ? 2 : c == t ? 1 : 0); } }
   bool[] born; void Open() { born = new bool[mw * mh]; for (int y = 4; y < mh - 4; y++) for (int x = 4; x < mw - 4; x++) { bool ok = true; for (int b = -4; b <= 4 && ok; b++) for (int a = -4; a <= 4; a++) if (a * a + b * b <= 17 && (hid[(y + b) * mw + x + a] != 0 || !Seen(((x + a) * MC - MG) * W / 1366f, ((y + b) * MC - MG) * W / 1366f))) { ok = false; break; } born[y * mw + x] = ok; } }
   bool Seen(float X, float Y) { int x = (int)X, y = (int)Y; return x >= 0 && y >= 0 && x < W && y < H && (cat == null || (uint)cat[y * W + x] >> 24 < 128); }
+  public static float HG = .3f, HP = 0, BR = .0002f, Cool = 600, LR = .6f, HT = .008f, EV = .003f;
   void UniInit() {
-    mw = (int)((1366 + 2 * MG) / MC); mh = (int)((H * 1366f / W + 2 * MG) / MC); int n = mw * mh; F = new float[7][]; for (int k = 0; k < 7; k++) F[k] = new float[n]; r1 = new float[n]; g1 = new float[n]; g2 = new float[n]; Vx = new float[n]; Vy = new float[n];
+    mw = (int)((1366 + 2 * MG) / MC); mh = (int)((H * 1366f / W + 2 * MG) / MC); int n = mw * mh; F = new float[7][]; for (int k = 0; k < 7; k++) F[k] = new float[n]; r1 = new float[n]; g1 = new float[n]; g2 = new float[n]; g3 = new float[n]; Vx = new float[n]; Vy = new float[n];
     for (int k = 0; k < Modes; k++) { do { mkx[k] = luck.Next(-6, 7); mky[k] = luck.Next(-4, 5); } while (mkx[k] * mkx[k] + mky[k] * mky[k] < 2); double ka = mkx[k] * 6.283 / mw, kb = mky[k] * 6.283 / mh, l = Math.Sqrt(ka * ka + kb * kb); mam[k] = (float)(.62 * Math.Pow(.16 / Math.Max(.08, l), .6) / l); mph[k] = luck.NextDouble() * 6.283; mom[k] = (luck.Next(2) * 2 - 1) * (.008 + .022 * luck.NextDouble()); }
     ut = luck.NextDouble() * 50000; float a = (float)luck.NextDouble() * 200; double sum = 0;
     for (int y = 0; y < mh; y++) for (int x = 0; x < mw; x++) { int i = y * mw + x; float v = .30f + .55f * N3(x / 11f + a, y / 11f, a) + .3f * N3(x / 5f, y / 5f + a, a); F[0][i] = Math.Max(.02f, v); sum += F[0][i]; F[1][i] = Sm(.35f + 1.5f * N3(x / 14f, y / 14f - a, a + 9)); F[2][i] = Sm(.1f + 1.2f * N3(x / 14f - a, y / 14f, a + 31)); }
@@ -234,22 +236,22 @@ unsafe class Scene {
     for (int x = 0; x < mw; x++) { float s = 0; for (int y = -R; y <= R; y++) s += g2[(y + mh) % mh * mw + x]; for (int y = 0; y < mh; y++) { o[y * mw + x] = s * q; int p = y + R + 1, m = y - R; s += g2[(p >= mh ? p - mh : p) * mw + x] - g2[(m < 0 ? m + mh : m) * mw + x]; } }
   }
   void Uni(float dt) {
-    ut += dt; float T = (float)ut; int n = mw * mh; var r = F[0]; Box(r, g1, 4); Box(g1, g1, 3);
+    ut += dt; float T = (float)ut; int n = mw * mh; var r = F[0]; Box(r, g1, 4); Box(g1, g1, 3); Box(g1, g3, 13); for (int i = 0; i < n; i++) g1[i] -= LR * g3[i]; Box(r, g3, 1);
     // currents: a sum of waves that wrap around the edges, each drifting at its own pace (divergence-free)
     Array.Clear(Vx, 0, n); Array.Clear(Vy, 0, n); fixed (float* px = Vx) fixed (float* py = Vy) for (int k = 0; k < Modes; k++) {
       double a = mkx[k] * 6.2831853 / mw, b = mky[k] * 6.2831853 / mh, ph = mph[k] + ut * mom[k] + .8 * Math.Sin(ut * mom[k] * .37 + k), ca = Math.Cos(a), sa = Math.Sin(a); float mxv = mam[k] * (float)b, myv = -mam[k] * (float)a, ra = (float)ca, rb = (float)sa;
       for (int y = 0; y < mh; y++) { double q = ph + b * y; float c = (float)Math.Cos(q), d = (float)Math.Sin(q); int w = y * mw; for (int x = 0; x < mw; x++) { px[w + x] += mxv * c; py[w + x] += myv * c; float z2 = c * ra - d * rb; d = d * ra + c * rb; c = z2; } } }
     float wx = 1.6f * N3(T / 260, 5.5f, 1.5f), wy = 1.2f * N3(T / 260, 9.5f, 7.5f);
     for (int y = 0; y < mh; y++) { int yu = (y == 0 ? mh - 1 : y - 1) * mw, yd = (y == mh - 1 ? 0 : y + 1) * mw, yc = y * mw; for (int x = 0; x < mw; x++) { int xl = x == 0 ? mw - 1 : x - 1, xr = x == mw - 1 ? 0 : x + 1, i = yc + x; float vx = wx + Vx[i], vy = wy + Vy[i];
-      float ri = r[i], gs = Grav * .5f * Math.Max(0, 1 - ri / 1.7f), pp = Press * Math.Min(ri, 1.1f), a = gs * (g1[yc + xr] - g1[yc + xl]) - pp * (r[yc + xr] - r[yc + xl]), b = gs * (g1[yd + x] - g1[yu + x]) - pp * (r[yd + x] - r[yu + x]), m = Math.Abs(a) + Math.Abs(b); if (m > 7) { a *= 7 / m; b *= 7 / m; }
+      float ri = r[i], heat = F[1][i], gs = Grav * .5f * Math.Max(0, 1 - ri / 1.7f) * (1 - HG * heat), pp = Press * Math.Min(ri, 1.1f) * (1 + HP * heat), a = gs * (g1[yc + xr] - g1[yc + xl]) - pp * (g3[yc + xr] - g3[yc + xl]), b = gs * (g1[yd + x] - g1[yu + x]) - pp * (g3[yd + x] - g3[yu + x]), m = Math.Abs(a) + Math.Abs(b); if (m > 7) { a *= 7 / m; b *= 7 / m; }
       Vx[i] = vx + a + F[3][i]; Vy[i] = vy + b + F[4][i]; } }
-    Pull(dt); float kd = dt / MC, du = (float)Math.Exp(-dt / 9), dd = (float)Math.Exp(-dt / 22), dc = (float)Math.Exp(-dt / 900), db = (float)Math.Exp(-dt / 1000); double sum = 0;
+    Pull(dt); float kd = dt / MC, du = (float)Math.Exp(-dt / 9), dd = (float)Math.Exp(-dt / 22), dc = (float)Math.Exp(-dt / Cool), db = (float)Math.Exp(-dt / 1000); double sum = 0;
     for (int k = 0; k < 7; k++) { var f = F[k]; var o = r1; fixed (float* fp = f) fixed (float* op = o) for (int y = 0; y < mh; y++) for (int x = 0; x < mw; x++) { int i = y * mw + x; float sx = x - Vx[i] * kd + mw, sy = y - Vy[i] * kd + mh; int ix = (int)sx, iy = (int)sy; float fx = sx - ix, fy = sy - iy; ix %= mw; iy %= mh; int jx = ix + 1 == mw ? 0 : ix + 1, a = iy * mw, b = (iy + 1 == mh ? 0 : iy + 1) * mw; float u = fp[a + ix], v = fp[b + ix]; u += fx * (fp[a + jx] - u); v += fx * (fp[b + jx] - v); op[i] = u + fy * (v - u); }
       if (k == 0) for (int y = 0; y < mh; y++) { int yu = (y == 0 ? mh - 1 : y - 1) * mw, yd = (y == mh - 1 ? 0 : y + 1) * mw; for (int x = 0; x < mw; x++) { int i = y * mw + x; float div = .5f * (Vx[y * mw + (x == mw - 1 ? 0 : x + 1)] - Vx[y * mw + (x == 0 ? mw - 1 : x - 1)] + Vy[yd + x] - Vy[yu + x]) * kd; o[i] = Math.Min(3, o[i] * Math.Max(.6f, Math.Min(1.5f, 1 - div))); sum += o[i]; } }
       else if (k == 1) for (int i = 0; i < n; i++) o[i] *= dc; else if (k == 2) for (int i = 0; i < n; i++) o[i] *= db; else if (k < 5) for (int i = 0; i < n; i++) o[i] *= du; else { var V = k == 5 ? Vx : Vy; for (int i = 0; i < n; i++) o[i] = (o[i] - V[i] * dt) * dd; }
       F[k] = o; r1 = f; }
-    Relics(dt); r = F[0]; float z = (float)(Mgas / sum), dh = (float)Math.Exp(-dt / 12); int hot = -1; for (int i = 0; i < n; i++) { if (hid[i] == 1) { r[i] *= dh; continue; } r[i] *= z; if (r[i] > .7f) F[1][i] += (1 - F[1][i]) * Math.Min(.5f, dt * .011f * (r[i] - .7f)); // compressed gas heats up and turns red
-      if (born[i] && r[i] > Dense && luck.NextDouble() < dt * .00007 * (Math.Min(1.8f, r[i]) - Dense) * Math.Max(0, 1 - 1.15f * F[1][i])) hot = i; }
+    Relics(dt); r = F[0]; int open = 0; double left = 0; for (int i = 0; i < n; i++) if (hid[i] != 1) { float h1 = F[1][i]; r[i] *= 1 - Math.Min(.5f, dt * EV * h1 * h1); left += r[i]; open++; } float add = (float)((Mgas - left) / open), z = 1; if (add < 0) { z = (float)(Mgas / left); add = 0; } float dh = (float)Math.Exp(-dt / 12); int hot = -1; for (int i = 0; i < n; i++) { if (hid[i] == 1) { r[i] *= dh; continue; } r[i] = r[i] * z + add; F[1][i] *= 1 - Math.Min(.5f, add / (r[i] + .02f)); if (r[i] > .7f) F[1][i] += (1 - F[1][i]) * Math.Min(.5f, dt * HT * (r[i] - .7f)); // compressed gas heats up and turns red
+      if (born[i] && r[i] > Dense && luck.NextDouble() < dt * BR * (Math.Min(1.8f, r[i]) - Dense) * Math.Max(0, 1 - 1.15f * F[1][i])) hot = i; }
     if (hot >= 0) Birth(hot % mw, hot / mw);
     for (int i = stars.Count - 1; i >= 0; i--) { var s = stars[i]; if (s.Life <= 0) break; s.Age += dt; s.Px += s.Ux * dt; s.Py += s.Uy * dt; Live(s, dt); if (s.Age >= s.Life) { Death(s); stars.RemoveAt(i); } }
   }
@@ -265,7 +267,7 @@ unsafe class Scene {
   void Birth(int cx, int cy) {
     births++; float R = 3.2f + 2 * (float)luck.NextDouble(), take = .2f + .5f * (float)luck.NextDouble(); double got = 0; int q = (int)(R * 2.4f) + 1, c = cy * mw + cx;
     for (int y = -q; y <= q; y++) for (int x = -q; x <= q; x++) { int i = (cy + y + mh) % mh * mw + (cx + x + mw) % mw; float g = take * F[0][i] * (float)Math.Exp(-(x * x + y * y) / (R * R)); F[0][i] -= g; got += g; }
-    Mgas -= got; float u = W / 1366f; double m = Math.Min(1, got / 48); var s = new Star { W = 17, H = 17, R = 1, Mass = (float)got, Hv = (float)m, Px = (cx * MC - MG) * u, Py = (cy * MC - MG) * u, Pz = 0, Ux = Vx[c] * u * .6f, Uy = Vy[c] * u * .6f, Uz = (float)(luck.NextDouble() - .5) * 2 * u, Z = .5f, Dim = 0, K = -1 };
+    Mgas -= got; float u = W / 1366f; double m = Math.Min(1, got / 52); var s = new Star { W = 17, H = 17, R = 1, Mass = (float)got, Hv = (float)m, Px = (cx * MC - MG) * u, Py = (cy * MC - MG) * u, Pz = 0, Ux = Vx[c] * u * .6f, Uy = Vy[c] * u * .6f, Uz = (float)(luck.NextDouble() - .5) * 2 * u, Z = .5f, Dim = 0, K = -1 };
     // heavy = blue, hot, short-lived; light = orange and patient
     float sp = (float)Math.Sqrt(s.Ux * s.Ux + s.Uy * s.Uy) / (.03f * u); if (sp > 1) { s.Ux /= sp; s.Uy /= sp; }
     s.Life = (float)(900 * Math.Pow(Math.Max(.3, m), -1.8) * (.8 + .5 * luck.NextDouble())); Dress(s);
@@ -366,6 +368,8 @@ unsafe class Scene {
     for (int k = 0; k < 7; k++) { if (k == 3 || k == 4) continue; var f = F[k]; o[k] = w[0] * f[p] + w[1] * f[p + 1] + w[2] * f[p + 2] + w[3] * f[p + mw] + w[4] * f[p + mw + 1] + w[5] * f[p + mw + 2] + w[6] * f[p + 2 * mw] + w[7] * f[p + 2 * mw + 1] + w[8] * f[p + 2 * mw + 2]; if (k == 0 && o[0] <= Thin) return; }
   }
   const float Thin = .40f; readonly float[] sm = new float[7];
+  public string PairCheck() { int c = 0; float u = W / 1366f; for (int i = 0; i < stars.Count; i++) { var q = stars[i]; if (q.Mate < 0) continue; var m = stars[q.Mate]; float x = m.Px - q.Px, y = m.Py - q.Py, z = m.Pz - q.Pz; if (Math.Sqrt(x * x + y * y + z * z) / u < 30) c++; } return "pairs together " + c / 2 + "/22"; }
+  public string UniFast(int hours) { births = blasts = fades = 0; quiet = true; double cov = 0, big = 0, red = 0; int c = 0; for (int i = 0; i < hours * 1800; i++) { Uni(2); if (i % 10 == 0) { int v = 0, hot = 0; var z = new int[12]; for (int y = 10; y < mh - 10; y++) for (int x = 10; x < mw - 10; x++) if (F[0][y * mw + x] > Thin + .12f) { v++; z[(y - 10) * 3 / (mh - 20) * 4 + (x - 10) * 4 / (mw - 20)]++; if (F[1][y * mw + x] > .5f) hot++; } int top = 0; foreach (int q in z) top = Math.Max(top, q); big += top / (double)Math.Max(1, v); red += hot / (double)Math.Max(1, v); cov += v / (double)((mw - 20) * (mh - 20)); c++; } } quiet = false; return "fast steps " + hours + "h: births " + births + " explosions " + blasts + " fades " + fades + " gas " + (cov / c * 100).ToString("F0") + "% biggest zone holds " + (big / c * 100).ToString("F0") + "% rose " + (red / c * 100).ToString("F0") + "%" + Tally(); }
   public string Tally() { return "\n left behind: holes " + nHole + " pulsars " + nPulsar + " pairs " + nPair + " mergers " + nMerge + " nebulae " + nNeb + " | present now " + relics.Count + " | weights" + Weights + "\n"; }
   public void Step(float dt) { quiet = true; Uni(dt); quiet = false; }
   public string UniTest(int hours) {
@@ -396,17 +400,45 @@ unsafe class Scene {
       // dark dust lanes
       float du = N3(ax / 92 + 60, ay / 58 - 21, T / 46) + .5f * N3(ax / 36 - 8, ay / 27 + 90, T / 30), dark = Sm((du - .06f) * 2.6f) * cov;
       float haze = cov * .15f; d = Math.Max(0, d); d *= 1 - .72f * dark; float e = .78f * (haze + 1.5f * d), hot = Math.Max(0, d - .42f) * 1.7f; hot *= hot;
-      float rose = Sm(hn * 1.5f - .22f + .2f * vx + .2f * n), vio = Sm(bn * 1.5f - .3f) * .8f * (1 - .6f * rose), te = Math.Max(0, 1 - rose - vio);
+      float rose = Sm(hn * 2.3f - .22f + .2f * vx + .2f * n), vio = Sm(bn * 1.5f - .3f) * .8f * (1 - .6f * rose), te = Math.Max(0, 1 - rose - vio);
       float R = e * (20 * te + 178 * rose + 62 * vio) + hot * 300, G = e * (150 * te + 42 * rose + 74 * vio) + hot * 245, B = e * (124 * te + 78 * rose + 172 * vio) + hot * 205, sh = -9 * dark;
       R = R / (1 + R / 520); G = G / (1 + G / 520); B = B / (1 + B / 520);
       o[0] = (short)((R + sh * .5f) * 16); o[1] = (short)((G + sh) * 16); o[2] = (short)((B + sh) * 16);
     } }
   }
   public void Snap(int[] pr, bool first, ref double big, ref double sum) { double d = 0; for (int i = 0; i < bg.Length; i++) { d += Math.Abs((bg[i] >> 8 & 255) - (pr[i] >> 8 & 255)); pr[i] = bg[i]; } d /= bg.Length; if (first) return; sum += d; if (d > big) big = d; }
+  // ---- fast time: while the button is held, the laws run up to 200 times faster; the cat keeps its own pace ----
+  public float Rush = 1, Pushed; public bool Held; double calmUntil = -99; const float MaxRush = 200; public int PadX = -99, PadY; float glow; bool wasFast;
+  public void Hold(bool on, bool near, float dt) {
+    Held = on; float aim = !on ? 1 : t0 < calmUntil ? 2 : MaxRush; double l = Math.Log(Rush), g = Math.Log(aim); l = aim > Rush ? Math.Min(g, l + dt * 1.9) : Math.Max(g, l - dt * 7); Rush = (float)Math.Exp(l); if (!on && Rush < 1.02f) Rush = 1;
+    Pushed += ((on ? 1 : 0) - Pushed) * Math.Min(1, dt * 12); glow += ((on ? 1 : near ? .8f : .45f) - glow) * Math.Min(1, dt * 6);
+  }
+  void FastGas(int* f, double t, float dt) { // the whole gas is redrawn each frame: it moves too fast to blend two keyframes
+    float sim = Math.Min(dt, .1f) * Rush; int n = Math.Max(1, (int)Math.Ceiling(sim / 2)); for (int i = 0; i < n; i++) Uni(sim / n);
+    for (int y = 0; y < gh; y++) GasRow(gA, y, t); Array.Copy(gA, gB, gA.Length); gT = t; gRow = 0; Runs(f); bandAt = -9; Paint(f, t); wasFast = true;
+  }
+  // the button is a handful of stars: a loose little cluster that gathers into a ring under the mouse and spins while held
+  float spin;
+  void DrawButton(int* f, double t, float dt) {
+    if (PadX < 0) return; int R = 31; float k = (float)(Math.Log(Rush) / Math.Log(MaxRush)), near = Sm((glow - .45f) / .33f); spin += dt * (.05f + .25f * near + 5.5f * k);
+    for (int q = 0; q < 23; q++) {
+      float a = q * 2.39996f + spin * (q % 3 == 0 ? 1 : q % 3 == 1 ? .86f : 1.12f) * (1 - near) + near * (q * .27318f + spin), loose = 5 + 20 * (float)Math.Sqrt((q + .5f) / 23), rad = loose + (20 - loose) * near * .94f - 2.5f * Pushed, tw = .72f + .28f * (float)Math.Sin(t * (.7 + .13 * (q % 7)) + q * 1.9), am = (q % 5 == 0 ? 190 : q % 2 == 0 ? 120 : 80) * tw * (.42f + .58f * glow) * (1 + .5f * k), sg = q % 5 == 0 ? 1.15f : .75f;
+      if (q == 22) { rad = 0; am = 215 * (.4f + .6f * glow) * (1 + .3f * Pushed) * (.85f + .15f * tw); sg = 1.5f + .7f * Pushed; }
+      Dot(f, PadX + rad * (float)Math.Cos(a), PadY + rad * (float)Math.Sin(a), am, sg, q % 4 == 1 ? 1 : .88f, q % 4 == 1 ? .8f - .1f * k : .97f - .2f * k, q % 4 == 1 ? .66f - .3f * k : .93f - .48f * k);
+    }
+    int xa = Math.Max(0, PadX - R), ya = Math.Max(0, PadY - R), xb = Math.Min(W, PadX + R + 1), yb = Math.Min(H, PadY + R + 1); old.Add(xa); old.Add(ya); old.Add(xb - xa); old.Add(yb - ya);
+  }
+  void Dot(int* f, float x0, float y0, float am, float sg, float r, float g, float b) {
+    for (int y = (int)y0 - 4; y <= (int)y0 + 5; y++) for (int x = (int)x0 - 4; x <= (int)x0 + 5; x++) { if (x < 0 || y < 0 || x >= W || y >= H || Math.Abs(x - PadX) > 31 || Math.Abs(y - PadY) > 31) continue; float dx = x - x0, dy = y - y0, d = dx * dx + dy * dy, e = am * ((float)Math.Exp(-d / (2 * sg * sg) * 2) + .12f * (float)Math.Exp(-d / 7)); if (e < 1) continue; int i = y * W + x; f[i] = Add(f[i], (int)(e * r), (int)(e * g), (int)(e * b)); }
+  }
   void Gas(int* f, double t) {
+    if (wasFast) { wasFast = false; gT = t; Uni((float)GP); for (int y = 0; y < gh; y++) GasRow(gB, y, t + GP); gRow = 0; Runs(f); bandAt = -9; }
     bool full = t < gT || t > gT + 3 * GP; if (full) { gT = t; Array.Copy(bg0, bg, bg.Length); Marshal.Copy(bg, 0, (IntPtr)f, bg.Length); for (int y = 0; y < gh; y++) GasRow(gA, y, t); Uni((float)GP); for (int y = 0; y < gh; y++) GasRow(gB, y, t + GP); Uni((float)GP); gRow = 0; Runs(f); }
     while (t >= gT + GP) { while (gRow < gh) GasRow(gC, gRow++, gT + 2 * GP); var z = gA; gA = gB; gB = gC; gC = z; gT += GP; gRow = 0; Runs(f); Uni((float)GP); bandAt = -9; }
     int want = Math.Min(gh, (int)(gh * (t - gT) / GP * 1.1) + 1); while (gRow < want) GasRow(gC, gRow++, gT + 2 * GP);
+    Paint(f, t);
+  }
+  void Paint(int* f, double t) {
     if (t - bandAt < .088 && t >= bandAt) return; bandAt = t; int m = (int)(1024 * (t - gT) / GP), m0 = 1024 - m;
     int* L0 = stackalloc int[gw * 3 + 3]; int* L1 = stackalloc int[gw * 3 + 3]; int* L = stackalloc int[gw * 3 + 3];
     fixed (short* A = gA) fixed (short* B = gB) fixed (int* b0 = bg0) fixed (int* b = bg) fixed (byte* dt = dith) for (int n = 0; n < gr.Count; n += 3) {
@@ -504,7 +536,7 @@ unsafe class Scene {
     int h = luck.Next(3); bout = h == 0 ? new[] { 270, 18, 62 } : h == 1 ? new[] { 275, 88, 14 } : new[] { 185, 30, 235 }; bin = h == 1 ? new[] { 30, 150, 215 } : new[] { 20, 200, 160 };
     for (int y = -bR; y <= bR; y++) for (int x = -bR; x <= bR; x++) { double p = x * co + y * si, q = (-x * si + y * co) / sq, d = Math.Sqrt(p * p + q * q), z = 60 / (double)bR, X = (x * .8 - y * .6) * z + sx, Y = (x * .6 + y * .8) * z + sy, n1 = Noise(X / 26, Y / 26), n2 = Noise(X / 11 + 40, Y / 11), n3 = Noise(X / 4.6, Y / 4.6 + 70), n4 = Noise(X / 2.1 + 9, Y / 2.1), sh = 1 + .24 * (n1 - .5) + .26 * (n2 - .5) + .1 * (n3 - .5); int i = (y + bR) * n + x + bR;
       bq[i] = (float)(d / sh / bR); bf[i] = (float)Math.Max(.04, Math.Min(1.25, (.36 * n1 + .32 * n2 + .22 * n3 + .1 * n4 - .27) * 2.5)); }
-    blastAt = t;
+    blastAt = t; if (Held) calmUntil = t + 4;
   }
   void DrawBlast(int* f, double t) {
     brw = 0; double v = (t - blastAt) / BlastLife; if (v < 0 || v >= 1 || bq == null) return; int n = 2 * bR + 1; brx = Math.Max(0, bx - bR); bry = Math.Max(0, by - bR); brw = Math.Min(W, bx + bR + 1) - brx; brh = Math.Min(H, by + bR + 1) - bry; if (brw <= 0 || brh <= 0) { brw = brh = 0; return; }
@@ -523,7 +555,7 @@ unsafe class Scene {
   public int nSingle, nGroup, nFlare, nComet; double lastT = -1, cometAt = -1e9;
   void MeteorTime(double t) { }
   void Schedule(double t) {
-    double dt = lastT < 0 || t < lastT ? 0 : Math.Min(1, t - lastT); lastT = t; double debris = 1 + 14 * Math.Exp(-(t - cometAt) / 90);
+    double dt = lastT < 0 || t < lastT ? 0 : Math.Min(1, t - lastT); lastT = t; dt *= Math.Min(Rush, 10); double debris = 1 + 14 * Math.Exp(-(t - cometAt) / 90);
     if (luck.NextDouble() < dt / 33) { nFlare++; AddFlare(t, false); }
     if (luck.NextDouble() < dt / 520 * debris) { if (luck.Next(5) == 0) { nGroup++; Group(2 + luck.Next(3)); } else { nSingle++; Launch(0, .45f + .5f * (float)luck.NextDouble()); } }
     if (luck.NextDouble() < dt / 3600) { nComet++; cometAt = t; Event(t, 1); }
@@ -614,7 +646,7 @@ unsafe class Scene {
   public void Reset(int* f) { fixed (int* b = bg) for (int i = 0; i < W * H; i++) f[i] = b[i]; foreach (var s in stars) s.Rw = 0; }
 
   double t0; readonly List<int> old = new List<int>();
-  public void Render(int* f, double t, float dt) { t0 = t; Camera(t); Physics(Math.Min(dt, .1f)); if (gA != null) Gas(f, t);
+  public void Render(int* f, double t, float dt) { t0 = t; Camera(t); { float all = Math.Min(dt, .1f) * Math.Min(Rush, 25); int n = Math.Max(1, (int)Math.Ceiling(all / .1f)); for (int i = 0; i < n; i++) Physics(all / n); } if (gA != null) { if (Rush > 1) FastGas(f, t, dt); else Gas(f, t); }
     fixed (int* b = bg) fixed (byte* m = mask) fixed (short* nb = neb) {
       if (cat != null) for (int y = 0; y < H; y++) if (sr[y] > sl[y]) { int a = y * W + sl[y], e = y * W + sr[y], c0 = y * W + ol[y], c1 = y * W + or_[y]; if (c1 > c0) { if (c0 > a) Marshal.Copy(bg, a, (IntPtr)(f + a), c0 - a); if (e > c1) Marshal.Copy(bg, c1, (IntPtr)(f + c1), e - c1); } else Marshal.Copy(bg, a, (IntPtr)(f + a), e - a); }
       if (cat != null) Schedule(t);
@@ -674,7 +706,7 @@ unsafe class Scene {
           int h = g * a / 255; f[i] = Add(f[i], (r >> 8) * h >> 8, (e >> 8) * h >> 8, (l >> 8) * h >> 8);
         }
       }
-      stirred = energy > 3; if (cat != null) { if (relics.Count > 0) { DrawRelics(f, b, t, dt); foreach (var q in relics) if (q.Rw > 0) { old.Add(q.Rx); old.Add(q.Ry); old.Add(q.Rw); old.Add(q.Rh); } } DrawBlast(f, t); DrawFlares(f, t); } DrawMeteors(f, m, t, dt); if (cat != null) DrawCat(f, t);
+      stirred = energy > 3; if (cat != null) { if (relics.Count > 0) { DrawRelics(f, b, t, dt); foreach (var q in relics) if (q.Rw > 0) { old.Add(q.Rx); old.Add(q.Ry); old.Add(q.Rw); old.Add(q.Rh); } } DrawBlast(f, t); DrawFlares(f, t); } DrawMeteors(f, m, t, dt); if (cat != null) DrawCat(f, t); DrawButton(f, t, dt);
     }
   }
   static int Add(int c, int r, int g, int b) { r += (c >> 16) & 255; g += (c >> 8) & 255; b += c & 255; if ((uint)r > 255) r = r < 0 ? 0 : 255; if ((uint)g > 255) g = g < 0 ? 0 : 255; if ((uint)b > 255) b = b < 0 ? 0 : 255; return (r << 16) | (g << 8) | b; }
@@ -699,7 +731,7 @@ unsafe class Surface : NativeWindow {
 
 unsafe class App : ApplicationContext {
   const int Frame = 45, Fast = 31; public static bool Demo, Force, Boom, Open; readonly string file; Scene scene; Surface surf; IntPtr mem; int* bits; double t; readonly Stopwatch sw = new Stopwatch(); double last, lastCheck = -9;
-  readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer(); readonly NotifyIcon tray = new NotifyIcon(); bool tidy, user, locked, sleeping, over; Win.PT old; double moved = -9; readonly MenuItem mp;
+  readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer(); readonly NotifyIcon tray = new NotifyIcon(); bool holding, wasDown, tidy, user, locked, sleeping, over; Win.PT old; double moved = -9; readonly MenuItem mp;
   public App(string f) {
     file = f; Build();
     mp = new MenuItem("Pause", delegate { user = !user; mp.Checked = user; lastCheck = -9; });
@@ -760,6 +792,8 @@ unsafe class App : ApplicationContext {
     if (sleeping || surf == null) return; t += dt; if (Boom) { Boom = false; scene.Event(t, 4); scene.Group(3); }
     Win.PT c; bool on = Win.GetCursorPos(out c); if (Demo) { c.X = (int)(scene.W * (.75 + .15 * Math.Cos(t * 1.5))); c.Y = (int)(scene.H * (.5 + .3 * Math.Sin(t * 1.5))); }
     else if (on && (c.X != old.X || c.Y != old.Y)) { old = c; var sb = new System.Text.StringBuilder(64); Win.GetClassName(Win.WindowFromPoint(c), sb, 64); string n = sb.ToString(); over = n == "SysListView32" || n == "SHELLDLL_DefView" || n == "Progman" || n == "WorkerW"; moved = now; }
+    { var wa = Screen.PrimaryScreen.WorkingArea; scene.PadX = wa.Right - 48; scene.PadY = wa.Bottom - 48; int dx = c.X - scene.PadX, dy = c.Y - scene.PadY; bool inside = on && dx * dx + dy * dy < 26 * 26, down = (Win.GetAsyncKeyState(SystemInformation.MouseButtonsSwapped ? 2 : 1) & 0x8000) != 0;
+      if (down && !wasDown && inside && over) holding = true; if (!down) { if (holding) savedT = Math.Min(savedT, t - 200); holding = false; } wasDown = down; scene.Hold(holding, inside && over, dt); }
     bool near = Demo || (over && now - moved < 2.5); scene.Mouse(near, c.X, c.Y, dt); double r0 = sw.Elapsed.TotalMilliseconds; scene.Render(bits, t, dt); surf.Blit(); rMs = sw.Elapsed.TotalMilliseconds - r0;
     int iv = Demo || near || scene.Busy ? Fast : Frame; if (timer.Interval != iv) timer.Interval = iv;
   }
@@ -769,6 +803,13 @@ unsafe class App : ApplicationContext {
 unsafe static class Program {
   [STAThread] static void Main(string[] a) {
     Win.SetProcessDPIAware(); string f = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "sky.png");
+    if (a.Length >= 2 && a[0] == "--lifefast") { var b = Screen.PrimaryScreen.Bounds; var ci = System.Globalization.CultureInfo.InvariantCulture; if (a.Length == 9) { Scene.EV = float.Parse(a[8], ci); Scene.LR = float.Parse(a[6], ci); Scene.HT = float.Parse(a[7], ci); Scene.HG = float.Parse(a[2], ci); Scene.HP = float.Parse(a[3], ci); Scene.BR = float.Parse(a[4], ci); Scene.Cool = float.Parse(a[5], ci); } var z = new Scene(f, b.Width, b.Height); string o = z.UniFast(6); var fr = new int[b.Width * b.Height]; fixed (int* p = fr) for (int k = 0; k < 3; k++) { if (k == 0) z.Reset(p); else for (int i = 0; i < 400; i++) z.Step(2); z.Render(p, 5000 * k + 50, .03f); using (var bmp = new Bitmap(b.Width, b.Height, b.Width * 4, PixelFormat.Format32bppRgb, (IntPtr)p)) bmp.Save(a[1] + k + ".png"); } File.WriteAllText(a[1], o); return; }
+    if (a.Length == 2 && a[0] == "--rush") { var b = Screen.PrimaryScreen.Bounds; var s = new Scene(f, b.Width, b.Height); var fr = new int[b.Width * b.Height]; string log = ""; var sw = new Stopwatch(); s.PadX = b.Width - 48; s.PadY = b.Height - 96;
+      fixed (int* p = fr) { IntPtr pp = (IntPtr)p; s.Reset(p); double t = 50, worst = 0, sum = 0, sim = 0; int n = 0, seen = 0, shot = 0; Action<string> snap = nm => { using (var bmp = new Bitmap(b.Width, b.Height, b.Width * 4, PixelFormat.Format32bppRgb, pp)) bmp.Save(Path.Combine(a[1], nm + ".png")); };
+        for (int i = 0; i < 40; i++) { t += .031; s.Hold(false, false, .031f); s.Render(p, t, .031f); } snap("rush-before"); int quietFor = 0;
+        for (int i = 0; i < 1900; i++) { t += .031; s.Hold(true, true, .031f); sw.Restart(); s.Render(p, t, .031f); double ms = sw.Elapsed.TotalMilliseconds; sum += ms; worst = Math.Max(worst, ms); n++; sim += .031 * s.Rush; if (s.blasts > seen) { seen = s.blasts; log += " | explosion at " + (i * .031).ToString("F0") + "s"; quietFor = 50; } if (quietFor > 0 && --quietFor == 0 && shot < 3) snap("rush-boom" + shot++); if (i == 250) snap("rush-fast"); }
+        log = "held 59 s = " + (sim / 3600).ToString("F1") + " h of sky, ms/frame " + (sum / n).ToString("F1") + " worst " + worst.ToString("F0") + s.Tally().Replace("\n", " ") + log; snap("rush-end"); double back = 0; sum = worst = 0; for (int i = 0; i < 200; i++) { t += .031; s.Hold(false, false, .031f); if (s.Rush > 1) back += .031; sw.Restart(); s.Render(p, t, .031f); double ms = sw.Elapsed.TotalMilliseconds; if (i > 60) sum += ms; worst = Math.Max(worst, ms); } log += " | back to normal in " + back.ToString("F2") + " s, then ms/frame " + (sum / 139).ToString("F1") + " worst " + worst.ToString("F0") + " " + s.PairCheck(); snap("rush-after"); }
+      File.WriteAllText(Path.Combine(a[1], "rush.txt"), log); return; }
     if (a.Length == 4 && a[0] == "--size") { int w = int.Parse(a[2]), h = int.Parse(a[3]); var sw = Stopwatch.StartNew(); var s = new Scene(f, w, h); long st = sw.ElapsedMilliseconds; var fr = new int[w * h]; double ms = 0; fixed (int* p = fr) { s.Reset(p); double t = 50; for (int k = 0; k < 4; k++) s.Put(k, w * (.62f + .08f * k), h * (.3f + .13f * k), 250); s.Render(p, t, .03f); sw.Restart(); for (int i = 0; i < 60; i++) { t += .045; s.Render(p, t, .045f); } ms = sw.Elapsed.TotalMilliseconds / 60; using (var bmp = new Bitmap(w, h, w * 4, PixelFormat.Format32bppRgb, (IntPtr)p)) bmp.Save(Path.Combine(a[1], "size" + w + "x" + h + ".png")); } File.WriteAllText(Path.Combine(a[1], "size" + w + "x" + h + ".txt"), w + "x" + h + " start " + st + " ms, " + ms.ToString("F1") + " ms/frame"); return; }
     if (a.Length == 2 && a[0] == "--look") {
       var b = Screen.PrimaryScreen.Bounds; var s = new Scene(f, b.Width, b.Height); var fr = new int[b.Width * b.Height]; string log = ""; var sw = Stopwatch.StartNew(); 
